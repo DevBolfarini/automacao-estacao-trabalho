@@ -3,7 +3,7 @@ name: Automação Reserva Deskbee
 on:
   schedule:
     # 03:01 UTC corresponde às 00:01 no Horário de Brasília (UTC-3)
-    # Roda de Domingo a Quinta para garantir reservas de Segunda a Sexta
+    # Roda todos os dias para garantir o máximo de reservas possíveis (inclusive para pegar as sextas-feiras 15 dias à frente)
     - cron: '1 3 * * *'
   
   # Permite que você clique em um botão no GitHub para rodar manualmente quando quiser testar!
