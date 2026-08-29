@@ -89,7 +89,13 @@ def agendar_mesa(token, mesa_uuid, data_str, hora_inicio, hora_fim):
     resposta = requests.post(URL_BOOKINGS, headers=headers, json=payload)
     return resposta
 
-if __name__ == "__main__":
+def iniciar_robo(request=None):
+    """
+    Função principal que será chamada pelo Google Cloud Functions (via trigger HTTP)
+    ou localmente/GitHub Actions se executado no terminal.
+    """
+    print("Iniciando execução do robô de reservas...")
+    
     # 1. Faz login uma única vez e pega o token
     token = fazer_login(EMAIL, PASSWORD, ACCOUNT)
     
@@ -134,3 +140,9 @@ if __name__ == "__main__":
         print("="*50)
         print("🏁 VARREDURA CONCLUÍDA COM SUCESSO!")
         print("="*50)
+        
+    return "Execução finalizada com sucesso!", 200
+
+# Mantém a compatibilidade para rodar no PC ou no GitHub Actions:
+if __name__ == "__main__":
+    iniciar_robo()
