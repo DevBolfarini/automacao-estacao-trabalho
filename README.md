@@ -1,48 +1,56 @@
 # Deskbee Booking Automation
 
-Automação em Python para agendamento programado de estações de trabalho na plataforma Deskbee via API REST, com execução serverless agendada via GitHub Actions.
+Automação em Python para agendamento programado de estações de trabalho na plataforma Deskbee via API REST, executada no **Google Cloud Run** (`robo-reserva`) e agendada diariamente pelo **Cloud Scheduler** (`despertador-deskbee`), com deploy contínuo a partir da branch `main` via **Cloud Build**.
 
 ---
 
 ## 📌 Visão Geral
 
-O objetivo deste projeto é automatizar a reserva recorrente de mesas de trabalho corporativas, operando dentro da janela de antecedência máxima permitida pela política da plataforma (15 dias corridos).
+O objetivo deste projeto é automatizar a reserva recorrente de mesas de trabalho na área **Finanças** (2º andar), operando dentro da janela de antecedência máxima permitida pela plataforma (15 dias corridos).
 
-A aplicação realiza a autenticação via JWT, varre os próximos 15 dias úteis, trata colisões de agendamento e implementa uma estratégia de *fallback* em cascata para alocação de estações prioritárias.
+A aplicação realiza autenticação via JWT, varre os próximos 15 dias úteis (fuso `America/Sao_Paulo`), trata colisões de agendamento e implementa estratégia de *fallback* em cascata priorizando a proximidade à estação `EST 2.097`.
 
 ---
 
 ## 🏗️ Arquitetura e Fluxo de Execução
 
 ```
-[GitHub Actions (Cron: 00:01 BRT)]
-               │
-               ▼
-       [main.py: POST /api/auth/login] ──► Retorna Bearer Token
-               │
-               ▼
-   [Cálculo de Janela: D+1 até D+15]
-               │
-               ├── (Ignora Sábado/Domingo)
-               │
-               ▼
-  [Loop de Fallback de Mesas (74 -> 73 -> 72)]
-               │
-               ├── Status 200/201 ──► Reserva Confirmada (Break)
-               ├── Status 412      ──► Já Reservado / Indisponível (Próxima)
-               └── Status 4xx/5xx  ──► Trata Exceção e Continua
+[git push -> main]
+        │
+        ▼
+[Cloud Build Trigger (europe-west1)] ──► Buildpacks (Procfile + requirements.txt)
+        │
+        ▼
+[Cloud Run: robo-reserva (southamerica-east1)]
+        ▲
+        │ HTTP GET (diariamente às 00:01 America/Sao_Paulo)
+[Cloud Scheduler: despertador-deskbee]
+        │
+        ▼
+[POST /api/auth/login] ──► Bearer Token (credenciais via Env / Secret Manager)
+        │
+        ▼
+[Varredura D+1 até D+15 (ignora Sáb/Dom)]
+        │
+        ▼
+[Fallback Finanças: 97 → 90 → 96 → 91 → 95 → 92 → 94 → 93 → 89 → 84 → 88 → 85 → 87 → 86 → 98 → 99 → 100 → 101]
+        │
+        ├── Status 200/201 ──► Reserva Confirmada (Break)
+        ├── Status 412      ──► Já Reservado / Indisponível (log + próxima)
+        └── Status 4xx/5xx  ──► Log do erro e continua
 ```
 
 ---
 
 ## 🚀 Funcionalidades
 
-- **Autenticação Dinâmica:** Sessão autenticada via endpoint `/api/auth/login` gerando token JWT de curta duração.
-- **Janela Deslizante (Rolling Window):** Cálculo automático de datas futuras utilizando `datetime` e `timedelta`.
-- **Filtro de Dias Úteis:** Validação de dias da semana para evitar requisições desnecessárias aos finais de semana.
-- **Estratégia de Fallback:** Priorização de mesas configurada em lista ordenada. Se a mesa primária estiver ocupada, o algoritmo tenta a próxima candidata imediatamente.
-- **Execução Serverless (Zero Infra):** Agendamento diário às 00:01 (Horário de Brasília) via GitHub Actions sem dependência de máquina local.
-- **Gestão Segura de Credenciais:** Nenhuma credencial trafega em código-fonte; variáveis sensíveis são injetadas via GitHub Secrets / Env Vars.
+- **Autenticação Dinâmica:** Sessão autenticada via `/api/auth/login` gerando token JWT com validação prévia das variáveis de ambiente.
+- **Janela Deslizante (Rolling Window):** Cálculo automático de datas no fuso `America/Sao_Paulo` (`zoneinfo`).
+- **Filtro de Dias Úteis:** Ignora sábados e domingos.
+- **Estratégia de Fallback:** Tenta as 18 estações da baia de **Finanças** (`EST 2.084` a `EST 2.101`) ordenadas por proximidade à `EST 2.097` (e por fim `098` a `101`).
+- **Execução Serverless + CD:** Cloud Run (`robo-reserva`) disparado por Cloud Scheduler (`despertador-deskbee`), com deploy automático em push para `main`.
+- **Gestão Segura de Credenciais:** Nenhuma credencial fica no código-fonte; `DESKBEE_PASSWORD` é armazenada no **Google Secret Manager**.
+- **Fallback Manual no GitHub Actions:** O agendamento (`schedule`) em `.github/workflows/reservar.yml` foi removido para evitar execuções duplicadas com o GCP, mantendo apenas disparo manual (`workflow_dispatch`).
 
 ---
 
@@ -50,16 +58,12 @@ A aplicação realiza a autenticação via JWT, varre os próximos 15 dias útei
 
 - **Linguagem:** Python 3.11+
 - **HTTP Client:** `requests`
-- **Manipulação de Tempo:** `datetime` (stdlib)
-- **CI/CD & Scheduler:** GitHub Actions (Cron triggers)
+- **Runtime HTTP:** `functions-framework` (`Procfile`: `web: functions-framework --target iniciar_robo`)
+- **Cloud:** Google Cloud Run, Cloud Scheduler, Cloud Build (Developer Connect), Secret Manager
 
 ---
 
 ## ⚙️ Configuração e Execução Local
-
-### Pré-requisitos
-- Python 3.10+
-- Gerenciador de pacotes `pip`
 
 ### 1. Clonar o repositório
 ```bash
@@ -69,34 +73,22 @@ cd automacao_deskbee
 
 ### 2. Criar e ativar o ambiente virtual
 ```bash
-# Linux/macOS
 python3 -m venv .venv
 source .venv/bin/activate
-
-# Windows (PowerShell)
-python -m venv .venv
-.venv\Scripts\Activate.ps1
 ```
 
 ### 3. Instalar dependências
 ```bash
-pip install -r requirements.txt # ou pip install requests
+pip install -r requirements.txt
 ```
 
 ### 4. Configurar Variáveis de Ambiente
-Defina as variáveis de ambiente no seu terminal ou em um arquivo `.env`:
+Defina no terminal ou em um arquivo `.env` (ignorado pelo `.gitignore`):
 
 ```bash
 export DESKBEE_ACCOUNT="sua_organizacao"
 export DESKBEE_EMAIL="seu.email@empresa.com"
 export DESKBEE_PASSWORD="sua_senha"
-```
-
-No Windows (PowerShell):
-```powershell
-$env:DESKBEE_ACCOUNT="sua_organizacao"
-$env:DESKBEE_EMAIL="seu.email@empresa.com"
-$env:DESKBEE_PASSWORD="sua_senha"
 ```
 
 ### 5. Executar
@@ -106,27 +98,16 @@ python main.py
 
 ---
 
-## ☁️ Configuração do CI/CD (GitHub Actions)
+## ☁️ Produção no GCP
 
-O workflow está configurado em `.github/workflows/reservar.yml`.
-
-### Secrets Necessários
-Acesse `Settings > Secrets and variables > Actions` no repositório do GitHub e adicione:
-
-| Secret | Descrição | Exemplo |
-| :--- | :--- | :--- |
-| `DESKBEE_ACCOUNT` | Slug/identificador da organização | `sua_organizacao` |
-| `DESKBEE_EMAIL` | E-mail corporativo cadastrado | `usuario@empresa.com` |
-| `DESKBEE_PASSWORD` | Senha da conta Deskbee | `********` |
-
-### Disparo do Cron
-O agendamento roda de domingo a quinta-feira às `03:01 UTC` (`00:01 Horário de Brasília`):
-```yaml
-on:
-  schedule:
-    - cron: '1 3 * * *'
-  workflow_dispatch: # Permite disparo manual
-```
+| Recurso | Valor |
+| :--- | :--- |
+| **Projeto** | `automacoes-507000` |
+| **Serviço Cloud Run** | `robo-reserva` (`southamerica-east1`) |
+| **Função alvo** | `iniciar_robo` |
+| **Cloud Scheduler** | `despertador-deskbee` (`1 0 * * *`, `America/Sao_Paulo`) |
+| **Cloud Build Trigger** | `europe-west1` (branch `main` → atualiza `robo-reserva`) |
+| **Secrets** | `DESKBEE_PASSWORD` via Secret Manager (`deskbee-password:latest`) |
 
 ---
 
@@ -161,9 +142,3 @@ on:
   }
   ```
 - **Response:** `data.booking_uuid`
-
----
-
-## 📄 Licença
-
-Projeto desenvolvido para fins de estudo, automação de produtividade e portfólio técnico.
