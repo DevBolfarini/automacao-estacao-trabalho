@@ -104,6 +104,20 @@ def agendar_mesa(token, mesa_uuid, data_str, hora_inicio, hora_fim):
     return requests.post(URL_BOOKINGS, headers=headers, json=payload, timeout=REQUEST_TIMEOUT_SECONDS)
 
 
+def extrair_mensagem_erro(resposta):
+    """
+    Decodifica o JSON da resposta para converter escapes Unicode (ex.: '\\u00ea' -> 'ê').
+    Se o corpo não for JSON válido, retorna o texto bruto truncado.
+    """
+    try:
+        dados = resposta.json()
+        if isinstance(dados, dict) and dados.get("message"):
+            return str(dados["message"])
+    except ValueError:
+        pass
+    return resposta.text[:300]
+
+
 def iniciar_robo(request=None):
     """
     Função principal chamada pelo Google Cloud Run (via trigger HTTP do Cloud Scheduler)
@@ -131,7 +145,8 @@ def iniciar_robo(request=None):
     print("🔍 INICIANDO VARREDURA DOS PRÓXIMOS 15 DIAS")
     print("=" * 50)
 
-    for dias in range(1, 16):
+    # Varre de D+15 até D+1: prioriza o dia recém-aberto (mais disputado) logo após o login
+    for dias in range(15, 0, -1):
         data_reserva, dia_semana = calcular_data_alvo(dias_a_frente=dias)
 
         # Pula sábados (5) e domingos (6)
@@ -140,6 +155,7 @@ def iniciar_robo(request=None):
             continue
 
         reserva_feita = False
+        ja_reservado = False
         for mesa in MESAS_PRIORIDADE:
             print(f"[*] Tentando {mesa['nome']} para o dia {data_reserva}...")
             resposta = agendar_mesa(token, mesa["uuid"], data_reserva, HORA_INICIO, HORA_FIM)
@@ -152,13 +168,16 @@ def iniciar_robo(request=None):
                 reserva_feita = True
                 break
             else:
-                print(f"[-] Não foi possível reservar {mesa['nome']}. (Status {resposta.status_code}) - {resposta.text[:300]}")
-                # Se você já tem uma reserva nesse dia, interrompe as tentativas para esse dia
-                if "já possui" in resposta.text.lower() or "already" in resposta.text.lower():
+                mensagem_erro = extrair_mensagem_erro(resposta)
+                mensagem_lower = mensagem_erro.lower()
+                print(f"[-] Não foi possível reservar {mesa['nome']}. (Status {resposta.status_code}) - {mensagem_erro[:300]}")
+                # Diferencia "você já possui reserva" (para o dia) de "mesa já possui reserva" (tenta próxima)
+                if "você já possui" in mensagem_lower or "you already have" in mensagem_lower:
                     print(f"[i] Você já tem reserva para o dia {data_reserva}.\n")
+                    ja_reservado = True
                     break
 
-        if not reserva_feita:
+        if not reserva_feita and not ja_reservado:
             print(f"[-] Nenhuma mesa prioritária disponível para {data_reserva}.\n")
 
     print("=" * 50)
